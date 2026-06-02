@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Engadiner Weg Transit Board</title>
+
+<style>
+body {
+    margin: 0;
+    background: #111;
+    color: white;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    padding: 30px;
+}
+
+#clock {
+    font-size: 72px;
+    font-weight: bold;
+}
+
+#date {
+    font-size: 24px;
+    opacity: 0.8;
+    margin-bottom: 30px;
+}
+
+.departure {
+    display: flex;
+    justify-content: space-between;
+    padding: 12px 0;
+    border-bottom: 1px solid #333;
+    font-size: 38px;
+}
+
+.line {
+    font-weight: bold;
+    width: 90px;
+}
+
+.destination {
+    flex: 1;
+    padding-left: 20px;
+}
+
+.time {
+    font-weight: bold;
+}
+
+.m85 {
+    color: #ffd400;
+}
+
+.bus285 {
+    color: #4ecbff;
+}
+
+#leaveNow {
+    margin-top: 25px;
+    font-size: 48px;
+    font-weight: bold;
+}
+
+.updated {
+    margin-top: 30px;
+    opacity: 0.5;
+}
+</style>
+</head>
+
+<body>
+
+<div id="clock"></div>
+<div id="date"></div>
+
+<div id="departures"></div>
+
+<div id="leaveNow"></div>
+
+<div id="updated" class="updated"></div>
+
+<script>
+
+const STOP_ID = "900066353";
+
+function updateClock() {
+    const now = new Date();
+
+    document.getElementById("clock").innerText =
+        now.toLocaleTimeString("de-DE", {
+            hour: "2-digit",
+            minute: "2-digit"
+        });
+
+    document.getElementById("date").innerText =
+        now.toLocaleDateString("de-DE", {
+            weekday: "long",
+            day: "numeric",
+            month: "long"
+        });
+}
+
+async function loadDepartures() {
+
+    try {
+
+        const url =
+          `https://v6.vbb.transport.rest/stops/${STOP_ID}/departures?duration=60`;
+
+        const response = await fetch(url);
+        const data = await response.json();
+
+        const departures = data
+          .filter(d =>
+              d.line &&
+              (d.line.name === "M85" || d.line.name === "285")
+          )
+          .slice(0, 10);
+
+        const container =
+          document.getElementById("departures");
+
+        container.innerHTML = "";
+
+        let nextMinutes = 999;
+
+        departures.forEach(dep => {
+
+            const when =
+              new Date(dep.when || dep.plannedWhen);
+
+            const mins =
+              Math.max(
+                0,
+                Math.round(
+                  (when - new Date()) / 60000
+                )
+              );
+
+            nextMinutes =
+              Math.min(nextMinutes, mins);
+
+            const row =
+              document.createElement("div");
+
+            row.className = "departure";
+
+            const cls =
+              dep.line.name === "M85"
+                ? "m85"
+                : "bus285";
+
+            row.innerHTML = `
+                <div class="line ${cls}">
+                  ${dep.line.name}
+                </div>
+
+                <div class="destination">
+                  ${dep.direction || ""}
+                </div>
+
+                <div class="time">
+                  ${mins} min
+                </div>
+            `;
+
+            container.appendChild(row);
+        });
+
+        const banner =
+          document.getElementById("leaveNow");
+
+        if (nextMinutes <= 5) {
+            banner.innerText =
+              "🚶 LEAVE NOW";
+        } else {
+            banner.innerText = "";
+        }
+
+        document.getElementById("updated")
+          .innerText =
+            "Updated " +
+            new Date().toLocaleTimeString();
+
+    } catch (err) {
+
+        document.getElementById("departures")
+          .innerHTML =
+            "<h2>Unable to load departures</h2>";
+
+        console.error(err);
+    }
+}
+
+updateClock();
+loadDepartures();
+
+setInterval(updateClock, 1000);
+setInterval(loadDepartures, 30000);
+
+</script>
+
+</body>
+</html>

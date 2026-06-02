@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="cache-control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="pragma" content="no-cache">
+  <meta http-equiv="expires" content="0">
+  <title>Engadiner Weg Bus Board</title>
+
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+
+    body {
+      margin: 0;
+      padding: 28px;
+      background: #111;
+      color: white;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    #clock {
+      font-size: 72px;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    #date {
+      font-size: 26px;
+      opacity: 0.8;
+      margin-top: 14px;
+      margin-bottom: 26px;
+    }
+
+    #status {
+      font-size: 16px;
+      opacity: 0.65;
+      margin-bottom: 14px;
+      min-height: 22px;
+    }
+
+    #departures {
+      margin-top: 8px;
+    }
+
+    .departure {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 0;
+      border-bottom: 1px solid #2a2a2a;
+      font-size: 34px;
+    }
+
+    .line {
+      width: 92px;
+      font-weight: 700;
+      flex: 0 0 auto;
+    }
+
+    .destination {
+      flex: 1 1 auto;
+      padding: 0 10px;
+      opacity: 0.95;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .time {
+      flex: 0 0 auto;
+      font-weight: 700;
+      min-width: 92px;
+      text-align: right;
+    }
+
+    .m85 { color: #ffd400; }
+    .bus285 { color: #4ecbff; }
+
+    #leaveNow {
+      margin-top: 22px;
+      font-size: 46px;
+      font-weight: 800;
+      min-height: 54px;
+    }
+
+    #updated {
+      margin-top: 18px;
+      opacity: 0.45;
+      font-size: 15px;
+    }
+
+    .message {
+      font-size: 28px;
+      opacity: 0.85;
+      padding: 10px 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="clock">--:--</div>
+  <div id="date">---</div>
+  <div id="status">Starting…</div>
+  <div id="departures" class="message">Loading departures…</div>
+  <div id="leaveNow"></div>
+  <div id="updated"></div>
+
+  <script>
+    const STOP_ID = "900066353";
+    const ALLOWED_LINES = new Set(["M85", "285"]);
+    const API_URL = `https://v6.vbb.transport.rest/stops/${STOP_ID}/departures?duration=60`;
+
+    function updateClock() {
+      const now = new Date();
+
+      document.getElementById("clock").textContent =
+        now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+
+      document.getElementById("date").textContent =
+        now.toLocaleDateString("de-DE", {
+          weekday: "long",
+          day: "numeric",
+          month: "long"
+        });
+    }
+
+    async function fetchJsonWithFallback() {
+      const urls = [
+        API_URL,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(API_URL)}`
+      ];
+
+      let lastError = null;
+
+      for (const url of urls) {
+        try {
+          const response = await fetch(url, { cache: "no-store" });
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+          return await response.json();
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      throw lastError || new Error("Fetch failed");
+    }
+
+    async function loadDepartures() {
+      const statusEl = document.getElementById("status");
+      const departuresEl = document.getElementById("departures");
+      const leaveNowEl = document.getElementById("leaveNow");
+      const updatedEl = document.getElementById("updated");
+
+      try {
+        statusEl.textContent = "Updating departures…";
+
+        const result = await fetchJsonWithFallback();
+        const rawDepartures = Array.isArray(result)
+          ? result
+          : (result.departures || []);
+
+        const departures = rawDepartures
+          .filter(dep => dep && dep.line && ALLOWED_LINES.has(dep.line.name))
+          .sort((a, b) => new Date(a.when || a.plannedWhen) - new Date(b.when || b.plannedWhen))
+          .slice(0, 8);
+
+        departuresEl.innerHTML = "";
+
+        if (departures.length === 0) {
+          departuresEl.innerHTML =
+            '<div class="message">No M85 or 285 departures found.</div>';
+          leaveNowEl.textContent = "";
+          statusEl.textContent = "No departures in the next 60 minutes.";
+          updatedEl.textContent = "Updated " + new Date().toLocaleTimeString("de-DE", {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+          });
+          return;
+        }
+
+        const now = new Date();
+        let nextMinutes = Infinity;
+
+        for (const dep of departures) {
+          const when = new Date(dep.when || dep.plannedWhen);
+          const mins = Math.max(0, Math.ceil((when - now) / 60000));
+          nextMinutes = Math.min(nextMinutes, mins);
+
+          const row = document.createElement("div");
+          row.className = "departure";
+
+          const cls = dep.line.name === "M85" ? "m85" : "bus285";
+          const destination = dep.direction || (dep.destination && dep.destination.name) || "";
+
+          row.innerHTML = `
+            <div class="line ${cls}">${dep.line.name}</div>
+            <div class="destination">${destination}</div>
+            <div class="time">${mins} min</div>
+          `;
+
+          departuresEl.appendChild(row);
+        }
+
+        leaveNowEl.textContent = nextMinutes <= 5 ? "🚶 LEAVE NOW" : "";
+        statusEl.textContent = "Live departures loaded.";
+        updatedEl.textContent = "Updated " + new Date().toLocaleTimeString("de-DE", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit"
+        });
+      } catch (err) {
+        console.error(err);
+        departuresEl.innerHTML =
+          '<div class="message">Unable to load departures.</div>';
+        statusEl.textContent = "Fetch failed. The browser may be blocking the request.";
+        leaveNowEl.textContent = "";
+        updatedEl.textContent = "Last error: " + String(err.message || err);
+      }
+    }
+
+    updateClock();
+    loadDepartures();
+
+    setInterval(updateClock, 1000);
+    setInterval(loadDepartures, 30000);
+  </script>
+</body>
+</html>
